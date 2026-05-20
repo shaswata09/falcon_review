@@ -1,0 +1,9 @@
+id: e5_base_v2
+family: general
+hf_repo: intfloat/e5-base-v2
+revision: main
+arch: bert
+dim: 768
+max_seq_len: 512
+local_dir: models/embeddings/general/e5_base_v2
+notes: Existing FALCON baseline.

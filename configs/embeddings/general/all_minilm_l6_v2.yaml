@@ -1,0 +1,9 @@
+id: all_minilm_l6_v2
+family: general
+hf_repo: sentence-transformers/all-MiniLM-L6-v2
+revision: main
+arch: minilm
+dim: 384
+max_seq_len: 256
+local_dir: models/embeddings/general/all_minilm_l6_v2
+notes: FALCON v1 trained bi-encoder backbone.

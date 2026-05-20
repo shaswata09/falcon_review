@@ -1,0 +1,9 @@
+id: all_mpnet_base_v2
+family: general
+hf_repo: sentence-transformers/all-mpnet-base-v2
+revision: main
+arch: mpnet
+dim: 768
+max_seq_len: 384
+local_dir: models/embeddings/general/all_mpnet_base_v2
+notes: Current FALCON baseline / bi-encoder backbone.

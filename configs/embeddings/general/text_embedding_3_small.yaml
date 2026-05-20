@@ -1,0 +1,7 @@
+id: text_embedding_3_small
+family: general
+provider: openai
+api_model: text-embedding-3-small
+dim: 1536
+local_dir: null         # API-only — no weights to download
+notes: Proprietary baseline; needs OPENAI_API_KEY at runtime.

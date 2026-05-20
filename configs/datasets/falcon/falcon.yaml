@@ -1,0 +1,6 @@
+id: falcon
+rule_types: [snort, yara]
+internal: true            # already in the repo under data/{generation,evaluation,qualitative}
+local_root: data
+loader: src.data_io.loaders.falcon
+notes: Internal FALCON v1 (cti, rule) corpus shipped with the repo.
