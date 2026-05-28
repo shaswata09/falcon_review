@@ -1,0 +1,27 @@
+{
+  "citation": "",
+  "description": "",
+  "features": {
+    "cti": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "gold_rule": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "decoy_rules": {
+      "feature": {
+        "dtype": "string",
+        "_type": "Value"
+      },
+      "_type": "List"
+    },
+    "num_decoys": {
+      "dtype": "int64",
+      "_type": "Value"
+    }
+  },
+  "homepage": "",
+  "license": ""
+}

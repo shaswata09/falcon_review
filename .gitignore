@@ -175,3 +175,5 @@ cython_debug/
 
 *.pt
 *.safetensors
+*.arrow
+*.parquet
