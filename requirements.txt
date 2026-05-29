@@ -45,6 +45,27 @@ bert-score==0.3.13
 bitsandbytes==0.49.2
 yara-python==4.5.4
 
+# HuggingFace `datasets` -- required by ragas (Dataset.from_dict input) and by
+# the cti-rule / decoy dataset notebooks under script/dataset/. Pin compatible
+# with ragas 0.2.15.
+datasets==4.8.5
+
+# HuggingFace Hub client -- used by the dataset notebooks for
+# create_repo / push_to_hub / add_collection_item against the FALCON HF
+# collection, and by transformers/sentence-transformers internally.
+huggingface_hub==0.36.2
+
+# `.env` loader -- script/dataset/*.ipynb and the new e2e/quant notebooks
+# load HF_TOKEN / UPLOAD_TO_HF and similar via load_dotenv.
+python-dotenv==1.2.2
+
+# Explicit numeric / plotting deps. These were transitively pulled in by
+# pandas + torch before, but every analysis notebook imports them directly
+# (numpy for embedding math, matplotlib for distribution plots), so pin them
+# explicitly so a future pandas/torch bump can't silently drop them.
+numpy==2.3.5
+matplotlib==3.10.9
+
 # Note: FALCON v2 download plumbing + dashboard backend deps live in
 # requirements-ui.txt to keep this resolver fast (ragas/langchain pins here
 # already cause heavy backtracking; the UI deps are conflict-free).

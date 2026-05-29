@@ -15,10 +15,10 @@ project_base_path = os.getcwd()
 FINE_TUNED_MODEL_NAME = "all-mpnet-base-v2"
 MODEL_NAME = f"/data/common/models/sentence-transformers/{FINE_TUNED_MODEL_NAME}"
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-RUN = 2
+RUN = 4
 ###########################
 MAX_LEN = 512
-FINE_TUNED_MODEL_STATE_NAME = f"contrastive_encoder_r{RUN}.pt"
+FINE_TUNED_MODEL_STATE_NAME = f"r{RUN}_best.pt"
 SEED = 42
 torch.manual_seed(SEED)
 if torch.cuda.is_available():
