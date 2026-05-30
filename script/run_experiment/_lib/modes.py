@@ -1,20 +1,29 @@
-"""Three run-mode runners for the FALCON LLM rule-generation experiment.
+"""Sequential rule-generation pipeline for the FALCON LLM experiment.
 
-- `run_single_shot`     -- one LLM call, no validation feedback.
-- `run_chain_validator` -- non-agentic CoT: harness runs all three validators
-                           sequentially each iteration; cumulative feedback is
-                           appended to the LLM prompt for the next round.
-- `run_agentic`         -- LLM decides which validator to call via the OpenAI
-                           tools API; harness only dispatches tool calls. Only
-                           applies to models with `tool_calling: true` in the
-                           registry.
+- `run_chain_validator`     -- CTI -> model -> rule -> syntax -> semantic ->
+                               performance, short-circuit ordering, with the full
+                               attempt history accumulated in the prompt and
+                               looped until the rule passes all three validators
+                               or `max_retries` is hit.
+- `single_shot_from_chain`  -- derives the single-shot result from a chain row
+                               (round 0 == single-shot, same prompt, no feedback),
+                               so single-shot needs no separate LLM pass.
+- `run_single_shot`         -- standalone single LLM call (kept for the dry-run
+                               smoke test); equivalent to chain round 0.
 
-After the loop, every runner calls `validators.all(final_rule, gt_rule)` to
-attach a uniform `final_validation` block to its output. Reports are returned
-as dicts with stable keys so the LLM_cti-rule / LLM_Rule_GtRule downstream
-notebooks can consume them without per-mode special-casing.
+(Agentic mode was removed: this is a sequential pipeline.)
+
+After the loop, every runner calls `validators.all(final_rule, cti)` to attach a
+uniform `final_validation` block to its output -- the semantic step scores the
+rule against the input CTI (the deployment-realistic signal; no ground-truth
+rule is used during generation or validation). The held-out `gt_rule` is still
+stored in each report for the downstream LLM_Rule_GtRule offline scoring, which
+is where rule-vs-ground-truth comparison belongs. Reports are returned as dicts
+with stable keys so the LLM_cti-rule / LLM_Rule_GtRule downstream notebooks can
+consume them without per-mode special-casing.
 """
 import json
+import os
 import re
 
 from . import vllm_client
@@ -78,9 +87,25 @@ ONE_SHOT = {
     },
 }
 
-MAX_TOKENS    = 768
+MAX_TOKENS    = int(os.environ.get("FALCON_MAX_TOKENS", "768"))
+# Reasoning models (thinking_toggle=true) emit a think-trace before the answer.
+# The reasoning parser buffers that trace until its end delimiter, so too small
+# a budget runs out mid-think and `content` comes back EMPTY (finish=length).
+# Give them headroom: a large cap when thinking is ON, a moderate one when OFF
+# (some reasoning models still leak a short trace even with "thinking off").
+MAX_TOKENS_REASONING     = int(os.environ.get("FALCON_MAX_TOKENS_REASONING", "4096"))
+MAX_TOKENS_REASONING_OFF = int(os.environ.get("FALCON_MAX_TOKENS_REASONING_OFF", "2048"))
 TEMPERATURE   = 0.2
 TIMEOUT_S     = 180
+
+
+def _effective_max_tokens(entry: dict, thinking_on: bool | None, requested: int) -> int:
+    """Bump the token budget for reasoning models so the think-trace + answer
+    both fit. Non-reasoning models keep `requested` unchanged."""
+    if not entry.get("thinking_toggle"):
+        return requested
+    floor = MAX_TOKENS_REASONING if thinking_on else MAX_TOKENS_REASONING_OFF
+    return max(requested, floor)
 
 
 # ---------------------------------------------------------------------------
@@ -129,12 +154,52 @@ def _extract_rule(text: str, family: str) -> str:
     return s
 
 
+def _normalize_messages(messages: list[dict], entry: dict) -> list[dict]:
+    """Adapt the message list to a model whose chat template can't take a
+    ``system`` role and/or requires strictly alternating user/assistant turns
+    (e.g. Mistral-based models like Lily, which raise
+    'Conversation roles must alternate user/assistant/...').
+
+    Triggered only when the registry entry sets ``"supports_system": false`` --
+    all other models pass through unchanged, preserving the legacy-comparable
+    ``[system, user, user]`` structure. The fold keeps content identical: the
+    system prompt is prepended to the first user turn and consecutive same-role
+    turns are concatenated, so nothing the model sees is lost.
+    """
+    if entry.get("supports_system", True):
+        return messages
+
+    # 1. Fold any system message(s) into the next user turn.
+    folded: list[dict] = []
+    pending_system = None
+    for m in messages:
+        if m["role"] == "system":
+            pending_system = (pending_system + "\n\n" + m["content"]) if pending_system else m["content"]
+            continue
+        m2 = dict(m)
+        if pending_system and m2["role"] == "user":
+            m2["content"] = f"{pending_system}\n\n{m2['content']}"
+            pending_system = None
+        folded.append(m2)
+    if pending_system:  # no user turn to attach to -> make one
+        folded.insert(0, {"role": "user", "content": pending_system})
+
+    # 2. Coalesce consecutive same-role turns so roles strictly alternate.
+    out: list[dict] = []
+    for m in folded:
+        if out and out[-1]["role"] == m["role"]:
+            out[-1]["content"] = f"{out[-1]['content']}\n\n{m['content']}".strip()
+        else:
+            out.append(dict(m))
+    return out
+
+
 def _chat(client, served_name: str, entry: dict, *, messages: list[dict],
-          thinking_on: bool | None, tools: list[dict] | None = None,
-          tool_choice: str | dict | None = None,
-          max_tokens: int = MAX_TOKENS) -> dict:
-    """Single OpenAI chat-completion call with the right extra_body for thinking
-    toggle. Returns the raw `choices[0].message` as a dict."""
+          thinking_on: bool | None, max_tokens: int = MAX_TOKENS) -> dict:
+    """Single OpenAI chat-completion call with the right extra_body for the
+    thinking toggle. Returns the raw `choices[0].message` as a dict."""
+    messages = _normalize_messages(messages, entry)
+    max_tokens = _effective_max_tokens(entry, thinking_on, max_tokens)
     kwargs = {
         "model": served_name,
         "messages": messages,
@@ -145,27 +210,13 @@ def _chat(client, served_name: str, entry: dict, *, messages: list[dict],
     extra_body = vllm_client.build_extra_body(entry, thinking_on)
     if extra_body:
         kwargs["extra_body"] = extra_body
-    if tools:
-        kwargs["tools"] = tools
-        if tool_choice is not None:
-            kwargs["tool_choice"] = tool_choice
 
     try:
         completion = client.chat.completions.create(**kwargs)
     except Exception as e:
-        # Re-raise the most common server-misconfiguration errors with a clearer
-        # pointer at the fix, so the dry-run sample tells the user what to do
-        # instead of dumping a 400 trace through 6 layers of openai-sdk.
+        # Re-raise the most common server-misconfiguration error with a clearer
+        # pointer at the fix, instead of a 400 trace through 6 layers of openai-sdk.
         emsg = str(e)
-        if "auto" in emsg and "tool" in emsg and "enable-auto-tool-choice" in emsg:
-            raise RuntimeError(
-                f"vLLM server for {served_name!r} was started without "
-                f"--enable-auto-tool-choice / --tool-call-parser. Fix one of:\n"
-                f"  (a) restart it via `./start_vllm.sh {entry['nickname']}` "
-                f"(registry entry now carries the right flags), OR\n"
-                f"  (b) set `tool_calling: false` for {entry['nickname']!r} in "
-                f"script/run_experiment/llm_registry.json to skip agentic mode."
-            ) from e
         if "reasoning" in emsg.lower() and ("not supported" in emsg.lower() or "enable-reasoning" in emsg):
             raise RuntimeError(
                 f"vLLM server for {served_name!r} was started without "
@@ -175,18 +226,8 @@ def _chat(client, served_name: str, entry: dict, *, messages: list[dict],
             ) from e
         raise
     msg = completion.choices[0].message
-    # Normalise to a dict so we can append to messages list and pickle it.
-    out = {"role": msg.role, "content": msg.content or ""}
-    if getattr(msg, "tool_calls", None):
-        out["tool_calls"] = [
-            {
-                "id": tc.id,
-                "type": "function",
-                "function": {"name": tc.function.name, "arguments": tc.function.arguments},
-            }
-            for tc in msg.tool_calls
-        ]
-    return out
+    # Normalise to a dict so we can append to the messages list and pickle it.
+    return {"role": msg.role, "content": msg.content or ""}
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +249,7 @@ def run_single_shot(client, served_name: str, entry: dict, family: str,
         "generated_rule": generated,
         "raw_response": msg.get("content", ""),
         "iterations":   1,
-        "final_validation": validators.all(generated, gt_rule),
+        "final_validation": validators.all(generated, cti),
         "thinking_on":  thinking_on,
     }
 
@@ -217,63 +258,75 @@ def run_single_shot(client, served_name: str, entry: dict, family: str,
 # Mode 2: chain-validator (non-agentic CoT)
 # ---------------------------------------------------------------------------
 
-_FEEDBACK_TEMPLATE = (
-    "The previous rule you proposed failed one or more validation checks. "
-    "Review the structured feedback below and produce a corrected {family} rule. "
-    "Output ONLY the corrected rule, no commentary.\n\n"
-    "Previous rule:\n{prev}\n\n"
-    "Syntactic check:\n{syn}\n\n"
-    "Semantic check (vs. ground-truth intent):\n{sem}\n\n"
-    "Performance check:\n{perf}\n\n"
-    "Corrected rule:"
-)
+def _format_feedback(family: str, val: dict) -> str:
+    """Build the validator-feedback user turn for the next chain round.
 
-
-def _format_feedback(family: str, prev: str, val: dict) -> str:
-    return _FEEDBACK_TEMPLATE.format(
-        family=family.upper(),
-        prev=prev,
-        syn=json.dumps(val["syntax"], default=str)[:1200],
-        sem=json.dumps({"status": val["semantic"].get("status"),
-                        "scores": val["semantic"].get("scores")}, default=str)[:600],
-        perf=json.dumps({"score": val["performance"].get("score"),
-                         "issues": val["performance"].get("issues")}, default=str)[:1200],
-    )
+    The rule itself is the *preceding assistant turn*, so it is not repeated
+    here. Only the validators that actually ran are included (the loop uses
+    short-circuit validation), so a syntactically-broken rule gets focused
+    syntax feedback with no meaningless semantic/performance numbers."""
+    parts = [
+        f"The {family.upper()} rule you just proposed failed validation at the "
+        f"`{val.get('failed_at')}` stage. Review the feedback and output ONLY a "
+        f"corrected {family.upper()} rule, no commentary."
+    ]
+    parts.append("Syntactic check:\n" + json.dumps(val["syntax"], default=str)[:1200])
+    if not val["semantic"].get("skipped"):
+        parts.append("Semantic check (similarity of the rule to the input CTI; "
+                     "higher is better):\n" + json.dumps(
+                         {"status": val["semantic"].get("status"),
+                          "scores": val["semantic"].get("scores")}, default=str)[:600])
+    if not val["performance"].get("skipped"):
+        parts.append("Performance check:\n" + json.dumps(
+            {"score": val["performance"].get("score"),
+             "issues": val["performance"].get("issues")}, default=str)[:1200])
+    parts.append("Corrected rule:")
+    return "\n\n".join(parts)
 
 
 def run_chain_validator(client, served_name: str, entry: dict, family: str,
                         cti: str, gt_rule: str, validators, *,
                         thinking_on: bool | None, max_retries: int = 15) -> dict:
-    """Sequential syntactic -> semantic -> performance run each iteration;
-    cumulative feedback in the prompt for the next round.
+    """Sequential CTI -> model -> rule -> syntax -> semantic -> performance loop
+    with *cumulative* conversation history.
 
-    Returns the trajectory (one entry per iteration) + final rule + final-pass
-    validators. `converged=True` means the final iteration's validators all
-    passed before the retry limit."""
-    base_messages = [{"role": "system", "content": _system(entry, family, thinking_on)}] \
-                    + _user_one_shot(family, cti)
+    Each round the rule is validated with short-circuit ordering (stop at the
+    first failing stage). On failure the model's rule (assistant turn) and the
+    validator feedback (user turn) are appended, so the prompt grows as
+
+        CTI -> rule_0 -> feedback_0 -> rule_1 -> feedback_1 -> ...
+
+    The loop ends when a rule passes all three validators or `max_retries` is
+    hit. Round 0 (system + CTI, no feedback) is identical to single-shot, so
+    `single_shot_from_chain` can lift the single-shot result from trajectory[0].
+    """
+    messages = [{"role": "system", "content": _system(entry, family, thinking_on)}] \
+               + _user_one_shot(family, cti)
 
     trajectory = []
     generated = ""
     val = None
 
     for t in range(max_retries):
-        if t == 0:
-            messages = list(base_messages)
-        else:
-            messages = list(base_messages) + [
-                {"role": "user", "content": _format_feedback(family, generated, val)}
-            ]
         msg = _chat(client, served_name, entry, messages=messages, thinking_on=thinking_on)
-        generated = _extract_rule(msg.get("content", ""), family)
-        val = validators.all(generated, gt_rule)
+        raw = msg.get("content", "")
+        generated = _extract_rule(raw, family)
+        val = validators.all(generated, cti, short_circuit=True)
         trajectory.append({
-            "iteration":  t,
+            "iteration":      t,
             "generated_rule": generated,
-            "validation": val,
+            "raw_response":   raw,
+            "validation":     val,
         })
         if val["all_passed"]:
             break
+        # Accumulate: the model's rule becomes an assistant turn, the validator
+        # feedback a user turn -- the full attempt history carries into the next
+        # round (cumulative, not just the latest feedback).
+        messages = messages + [
+            {"role": "assistant", "content": generated},
+            {"role": "user",      "content": _format_feedback(family, val)},
+        ]
 
     return {
         "mode":             "chain_validator",
@@ -283,163 +336,39 @@ def run_chain_validator(client, served_name: str, entry: dict, family: str,
         "iterations":       len(trajectory),
         "converged":        bool(val and val["all_passed"]),
         "trajectory":       trajectory,
-        "final_validation": validators.all(generated, gt_rule),
+        "final_validation": validators.all(generated, cti),
         "thinking_on":      thinking_on,
     }
 
 
-# ---------------------------------------------------------------------------
-# Mode 3: agentic (LLM picks which validator to call)
-# ---------------------------------------------------------------------------
+def single_shot_from_chain(chain_row: dict, validators) -> dict:
+    """Derive the single-shot result from a chain-validator report row.
 
-def _build_tools(family: str) -> list[dict]:
-    fam = family.upper()
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": "validate_syntactic",
-                "description": f"Run the {fam} syntactic parser on a candidate rule and return its parse status and any error message.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"rule": {"type": "string", "description": f"Candidate {fam} rule."}},
-                    "required": ["rule"],
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "validate_semantic",
-                "description": (
-                    f"Compute a cosine similarity between the candidate {fam} rule and the ground-truth rule "
-                    "under the FALCON fine-tuned CTI-Rule encoder; return the score and a pass/fail status "
-                    "against the 0.9 threshold."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {"rule": {"type": "string", "description": f"Candidate {fam} rule."}},
-                    "required": ["rule"],
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "validate_performance",
-                "description": (
-                    f"Run the {fam} performance evaluator on a candidate rule and return a score (lower is better), "
-                    "risk level, and list of issues."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {"rule": {"type": "string", "description": f"Candidate {fam} rule."}},
-                    "required": ["rule"],
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "submit_final_rule",
-                "description": (
-                    f"Submit the final {fam} rule for evaluation. Call this exactly once when you are "
-                    "confident the rule passes all validators."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {"rule": {"type": "string", "description": f"Final {fam} rule to submit."}},
-                    "required": ["rule"],
-                },
-            },
-        },
-    ]
-
-
-def _dispatch_tool(name: str, args: dict, gt_rule: str, validators) -> dict:
-    rule = args.get("rule", "")
-    if name == "validate_syntactic":
-        return validators.syntactic(rule)
-    if name == "validate_semantic":
-        return validators.semantic(rule, gt_rule)
-    if name == "validate_performance":
-        return validators.performance(rule)
-    if name == "submit_final_rule":
-        return {"submitted": True, "rule": rule}
-    return {"error": f"unknown tool: {name}"}
-
-
-_AGENTIC_USER_TEMPLATE = (
-    "CTI:\n{cti}\n\n"
-    "Produce a single valid {fam} rule that detects the activity described. "
-    "You may freely call the validation tools to iterate. When you are confident, "
-    "call `submit_final_rule` with your final rule. Stop calling tools after submitting."
-)
-
-
-def run_agentic(client, served_name: str, entry: dict, family: str,
-                cti: str, gt_rule: str, validators, *,
-                thinking_on: bool | None, max_iterations: int = 15) -> dict:
-    """LLM-driven tool-calling loop. The LLM picks which validator to call; the
-    harness only dispatches and returns results. Terminates when the LLM calls
-    `submit_final_rule` or the iteration cap is hit."""
-    tools = _build_tools(family)
-    messages = [
-        {"role": "system", "content": _system(entry, family, thinking_on)},
-        {"role": "user",   "content": _AGENTIC_USER_TEMPLATE.format(cti=cti, fam=family.upper())},
-    ]
-    tool_log = []
-    final_rule = ""
-    submitted = False
-
-    for it in range(max_iterations):
-        msg = _chat(client, served_name, entry, messages=messages,
-                    thinking_on=thinking_on, tools=tools, tool_choice="auto",
-                    max_tokens=1024)
-        messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
-
-        tcs = msg.get("tool_calls") or []
-        if not tcs:
-            # No tool call -- treat the response text as the final rule fallback.
-            final_rule = _extract_rule(msg.get("content", ""), family)
-            break
-
-        for tc in tcs:
-            name = tc["function"]["name"]
-            try:
-                args = json.loads(tc["function"]["arguments"] or "{}")
-            except json.JSONDecodeError:
-                args = {}
-            result = _dispatch_tool(name, args, gt_rule, validators)
-            tool_log.append({"iteration": it, "tool": name, "args": args, "result": result})
-            messages.append({
-                "role":         "tool",
-                "tool_call_id": tc["id"],
-                "content":      json.dumps(result, default=str)[:4000],
-            })
-            if name == "submit_final_rule" and isinstance(args.get("rule"), str):
-                final_rule = args["rule"]
-                submitted  = True
-
-        if submitted:
-            break
-
-    if not final_rule:
-        # Fallback: extract from the last assistant text in the trajectory.
-        for m in reversed(messages):
-            if m.get("role") == "assistant" and m.get("content"):
-                final_rule = _extract_rule(m["content"], family)
-                if final_rule:
-                    break
-
+    Round 0 of the chain (system + CTI, before any validator feedback) is exactly
+    a single-shot generation, so the single-shot output IS trajectory[0]; running
+    a separate single-shot pass would just repeat that call. The validation here
+    is recomputed in full (not the loop's short-circuit form) so the single-shot
+    pickle carries every validator field for the downstream scoring notebooks.
+    """
+    traj = chain_row.get("trajectory") or []
+    if not traj:
+        # Chain errored before producing any round -- carry the error through.
+        return {
+            "mode": "single_shot", "cti": chain_row["cti"], "gt_rule": chain_row["gt_rule"],
+            "generated_rule": chain_row.get("generated_rule", ""),
+            "raw_response": "", "iterations": 1,
+            "error": chain_row.get("error", "empty chain trajectory"),
+            "thinking_on": chain_row.get("thinking_on"),
+        }
+    t0 = traj[0]
+    rule = t0["generated_rule"]
     return {
-        "mode":             "agentic",
-        "cti":              cti,
-        "gt_rule":          gt_rule,
-        "generated_rule":   final_rule,
-        "iterations":       it + 1,
-        "submitted":        submitted,
-        "tool_calls":       tool_log,
-        "final_validation": validators.all(final_rule, gt_rule),
-        "thinking_on":      thinking_on,
+        "mode":             "single_shot",
+        "cti":              chain_row["cti"],
+        "gt_rule":          chain_row["gt_rule"],
+        "generated_rule":   rule,
+        "raw_response":     t0.get("raw_response", ""),
+        "iterations":       1,
+        "final_validation": validators.all(rule, chain_row["cti"]),
+        "thinking_on":      chain_row["thinking_on"],
     }

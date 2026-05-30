@@ -49,11 +49,52 @@ def _state_dict_path(family: str) -> str:
     )
 
 
+def _auto_device() -> torch.device:
+    """Pick a CUDA device for the (small) encoder, avoiding GPUs already filled
+    by a co-located vLLM server.
+
+    Resolution order:
+      1. ``FALCON_ENCODER_DEVICE`` env var, if set (e.g. ``cuda:3`` / ``cpu``).
+      2. The visible CUDA device with the most free memory, read via ``nvidia-smi``.
+         We deliberately use ``nvidia-smi`` rather than ``torch.cuda.mem_get_info``
+         so we never create a CUDA context on a full GPU (that probe would itself
+         OOM on, e.g., a 141 GB card already saturated by a TP shard).
+      3. ``cpu`` if no GPU is usable.
+
+    ``nvidia-smi`` reports memory in *physical* GPU order; we map that through
+    ``CUDA_VISIBLE_DEVICES`` (when set) so the returned ``cuda:<i>`` index is the
+    one torch sees.
+    """
+    forced = os.environ.get("FALCON_ENCODER_DEVICE")
+    if forced:
+        return torch.device(forced)
+    if not torch.cuda.is_available():
+        return torch.device("cpu")
+    try:
+        import subprocess
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            text=True,
+        )
+        free_mib = [int(x) for x in out.split()]
+        visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+        if visible not in (None, ""):
+            phys = [int(i) for i in visible.split(",") if i.strip() != ""]
+        else:
+            phys = list(range(len(free_mib)))
+        # torch index == position within the visible list; pick the freest.
+        best = max(range(len(phys)), key=lambda pos: free_mib[phys[pos]])
+        return torch.device(f"cuda:{best}")
+    except Exception:
+        # nvidia-smi unavailable / parse failure: fall back to torch's default.
+        return torch.device("cuda")
+
+
 @lru_cache(maxsize=2)
 def load(family: str, device: str | None = None) -> tuple[SentenceEncoder, AutoTokenizer, torch.device]:
     """Load the per-family encoder + tokenizer. Cached so notebooks can call
     this once and reuse the model across cells without re-loading."""
-    dev = torch.device(device) if device else torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    dev = torch.device(device) if device else _auto_device()
     tokenizer = AutoTokenizer.from_pretrained(BACKBONE_PATH)
     model = SentenceEncoder().to(dev)
     state_path = _state_dict_path(family)

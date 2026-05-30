@@ -71,6 +71,10 @@ def snort_semantic_evaluator(
         print(f"Loaded fine-tuned model from {MODEL_LOAD_PATH}")
         model.eval()
 
+    # Move inputs to wherever the model actually lives (the bundle may have
+    # placed it on a non-default GPU), not the module-level DEVICE.
+    device = next(model.parameters()).device
+
     tokenized_rule = tokenizer(
         rule, return_tensors="pt", padding=True, max_length=MAX_LEN, truncation=True
     )
@@ -82,14 +86,14 @@ def snort_semantic_evaluator(
         truncation=True,
     )
 
-    input_ids_tokenized_rule = tokenized_rule["input_ids"].to(DEVICE)
-    attention_mask_tokenized_rule = tokenized_rule["attention_mask"].to(DEVICE)
+    input_ids_tokenized_rule = tokenized_rule["input_ids"].to(device)
+    attention_mask_tokenized_rule = tokenized_rule["attention_mask"].to(device)
     input_ids_tokenized_relevant_rules = tokenized_relevant_rules["input_ids"].to(
-        DEVICE
+        device
     )
     attention_mask_tokenized_relevant_rules = tokenized_relevant_rules[
         "attention_mask"
-    ].to(DEVICE)
+    ].to(device)
 
     emb_tokenized_rule = model(input_ids_tokenized_rule, attention_mask_tokenized_rule)
     emb_tokenized_relevant_rules = model(

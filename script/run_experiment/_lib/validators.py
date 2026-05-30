@@ -12,17 +12,35 @@ performance validators from `src/validator/...`. The bundle exposes:
 The bundle owns the semantic encoder + tokenizer instance so the loop loops
 don't re-load the model 15 times per CTI.
 """
+import os
+
 from . import encoder as _encoder
 
 
 _PERFORMANCE_PASS_THRESHOLD = 20  # 0=worst, ~100=best -- per existing convention
-_SEMANTIC_PASS_THRESHOLD    = 0.9
+
+# Semantic pass threshold for sim(generated_rule, input_CTI) under the CTI-Rule
+# bi-encoder. These are the F1-optimal CTI<->rule decision thresholds from the
+# final (RUN=4) fine-tuning eval --
+# script/fine_tuning/bi-encoder/<family>/all-mpnet-base-v2/metrics.json. The old
+# 0.9 was calibrated for rule-vs-rule similarity and far above the cross-modal
+# CTI<->rule range (matched-pair mean ~0.97, F1 boundary ~0.71), so nothing
+# converged. Override per run via FALCON_SEMANTIC_THRESHOLD.
+_SEMANTIC_THRESHOLD_DEFAULTS = {"snort": 0.7112, "yara": 0.7107}
+
+
+def _semantic_threshold(family: str) -> float:
+    env = os.environ.get("FALCON_SEMANTIC_THRESHOLD")
+    if env not in (None, ""):
+        return float(env)
+    return _SEMANTIC_THRESHOLD_DEFAULTS[family]
 
 
 class ValidatorBundle:
     def __init__(self, family: str):
         assert family in ("snort", "yara"), f"unknown family {family!r}"
         self.family = family
+        self._semantic_threshold = _semantic_threshold(family)
         self._model, self._tokenizer, self._device = _encoder.load(family)
 
         if family == "snort":
@@ -45,8 +63,13 @@ class ValidatorBundle:
     def syntactic(self, rule: str) -> dict:
         return self._syntactic_fn(rule)
 
-    def semantic(self, rule: str, gt_rule: str, threshold: float = _SEMANTIC_PASS_THRESHOLD) -> dict:
-        return self._semantic_fn(rule, [gt_rule], threshold=threshold,
+    def semantic(self, rule: str, cti: str, threshold: float | None = None) -> dict:
+        """Cosine similarity between the candidate rule and the *input CTI* under
+        the CTI-Rule bi-encoder -- the deployment-realistic signal (there is no
+        ground-truth rule at inference time). Threshold defaults to the family's
+        calibrated F1-optimal CTI<->rule boundary."""
+        thr = self._semantic_threshold if threshold is None else threshold
+        return self._semantic_fn(rule, [cti], threshold=thr,
                                  model=self._model, tokenizer=self._tokenizer)
 
     def performance(self, rule: str) -> dict:
@@ -60,20 +83,42 @@ class ValidatorBundle:
 
     # ------------- final-pass bundle -------------
 
-    def all(self, rule: str, gt_rule: str) -> dict:
+    def all(self, rule: str, cti: str, *, short_circuit: bool = False) -> dict:
         """Sequential syntactic -> semantic -> performance pass.
 
-        Attached to every emitted rule (regardless of mode) so downstream
-        scoring has a uniform validator footprint per output."""
+        The validators run in a fixed order. With ``short_circuit=True`` (used
+        inside the chain-validator loop) the chain stops at the first failing
+        stage and the later validators are reported as ``skipped`` -- a rule that
+        does not compile never reaches the semantic/performance stages, so the
+        feedback the model sees is exactly the first thing it must fix. With
+        ``short_circuit=False`` (default, used for the final evaluation snapshot)
+        all three always run so downstream scoring has every field. The semantic
+        step scores the rule against the input CTI (no ground-truth rule)."""
+        skipped = {"status": None, "skipped": True}
         syn = self.syntactic(rule)
-        sem = self.semantic(rule, gt_rule)
+        if short_circuit and not bool(syn.get("status")):
+            return self._bundle(syn, dict(skipped), dict(skipped), failed_at="syntax")
+
+        sem = self.semantic(rule, cti)
+        if short_circuit and not bool(sem.get("status")):
+            return self._bundle(syn, sem, dict(skipped), failed_at="semantic")
+
         perf = self.performance(rule)
-        passed = bool(syn.get("status")) \
-                 and bool(sem.get("status")) \
-                 and (perf.get("score", 999) <= _PERFORMANCE_PASS_THRESHOLD)
+        return self._bundle(syn, sem, perf, failed_at=None)
+
+    @staticmethod
+    def _bundle(syn: dict, sem: dict, perf: dict, *, failed_at: str | None) -> dict:
+        """Assemble the validation dict, computing all_passed + which stage failed
+        from whichever validators actually ran (skipped ones count as not-passed)."""
+        syn_ok  = bool(syn.get("status"))
+        sem_ok  = bool(sem.get("status"))
+        perf_ok = perf.get("score") is not None and perf.get("score", 999) <= _PERFORMANCE_PASS_THRESHOLD
+        if failed_at is None and not (syn_ok and sem_ok and perf_ok):
+            failed_at = "syntax" if not syn_ok else "semantic" if not sem_ok else "performance"
         return {
             "syntax":      syn,
             "semantic":    sem,
             "performance": perf,
-            "all_passed":  passed,
+            "all_passed":  bool(syn_ok and sem_ok and perf_ok),
+            "failed_at":   failed_at,
         }

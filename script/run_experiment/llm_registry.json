@@ -65,8 +65,9 @@
       "thinking_toggle": false,
       "thinking_method": "none",
       "tool_calling": true,
+      "supports_system": false,
       "vllm_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "pythonic"],
-      "notes": "Gemma 3 tool calling is prompt-format only. The closest parser this vLLM build has is `pythonic` (Gemma 4 uses `gemma4`); if agentic mode misbehaves, set tool_calling=false for this entry."
+      "notes": "Gemma 3 tool calling is prompt-format only. The closest parser this vLLM build has is `pythonic` (Gemma 4 uses `gemma4`); if agentic mode misbehaves, set tool_calling=false for this entry. Gemma chat template rejects a system role and requires alternating user/assistant turns, so supports_system=false (modes._normalize_messages folds the system prompt into the first user turn)."
     },
     {
       "nickname": "foundation_sec_8b",
@@ -79,7 +80,9 @@
       "thinking_toggle": false,
       "thinking_method": "none",
       "tool_calling": false,
-      "notes": "Cybersec-FT; single_shot + chain_validator only (no agentic mode)."
+      "vllm_base_url": "http://10.116.34.176:8104/v1",
+      "served_model_name": "foundation_sec_8b",
+      "notes": "Cybersec-FT; single_shot + chain_validator only (no agentic mode). Served externally on a separate box (see vllm_base_url); start_vllm.sh skips this entry."
     },
     {
       "nickname": "lily_cybersecurity_7b",
@@ -92,7 +95,10 @@
       "thinking_toggle": false,
       "thinking_method": "none",
       "tool_calling": false,
-      "notes": "Cybersec-FT; single_shot + chain_validator only."
+      "supports_system": false,
+      "vllm_base_url": "http://10.116.35.188:8008/v1",
+      "served_model_name": "Lily-Cybersecurity-7B-v0.2",
+      "notes": "Cybersec-FT; single_shot + chain_validator only. Served externally on a separate box (see vllm_base_url); start_vllm.sh skips this entry. Mistral-based chat template rejects a system role and requires alternating user/assistant turns, so supports_system=false (modes._normalize_messages folds the system prompt into the first user turn)."
     },
     {
       "nickname": "secgpt",
@@ -118,7 +124,9 @@
       "thinking_toggle": false,
       "thinking_method": "none",
       "tool_calling": false,
-      "notes": "Cybersec-FT; single_shot + chain_validator only."
+      "vllm_base_url": "http://10.116.34.176:8107/v1",
+      "served_model_name": "llama_primus_base",
+      "notes": "Cybersec-FT; single_shot + chain_validator only. Served externally on a separate box (see vllm_base_url); start_vllm.sh skips this entry."
     },
     {
       "nickname": "llama_31_8b",
@@ -176,7 +184,9 @@
       "thinking_method": "system_prompt_directive",
       "tool_calling": true,
       "vllm_extra_args": ["--trust-remote-code", "--reasoning-parser", "nemotron_v3"],
-      "notes": "MoE 30B-total / 3B-active. NVIDIA reasoning lineage; toggle via 'detailed thinking on/off' system prompt directive. Tool-call parser not yet known for Nemotron-3 (non-Llama base); if agentic mode is needed, try adding --enable-auto-tool-choice + --tool-call-parser pythonic and adjust as the chat template documents."
+      "vllm_base_url": "http://10.116.34.125:8003/v1",
+      "served_model_name": "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16",
+      "notes": "MoE 30B-total / 3B-active. NVIDIA reasoning lineage; toggle via 'detailed thinking on/off' system prompt directive. Tool-call parser not yet known for Nemotron-3 (non-Llama base); if agentic mode is needed, try adding --enable-auto-tool-choice + --tool-call-parser pythonic and adjust as the chat template documents. Served externally on a separate box (see vllm_base_url); start_vllm.sh skips this entry. NOTE: the remote actually serves the Omni/Reasoning variant (nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16), which differs from hf_id above; served_model_name matches the advertised id."
     },
     {
       "nickname": "qwen3_32b",
