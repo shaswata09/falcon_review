@@ -23,8 +23,10 @@
       "thinking_toggle": false,
       "thinking_method": "none",
       "tool_calling": true,
+      "vllm_base_url": "http://10.116.34.176:8100/v1",
+      "served_model_name": "llama_32_3b",
       "vllm_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "llama3_json"],
-      "notes": ""
+      "notes": "Served externally on a separate box (see vllm_base_url, llama's own port 8100 on foundation_sec's host); start_vllm.sh skips this entry."
     },
     {
       "nickname": "phi_4_mini",
@@ -37,8 +39,10 @@
       "thinking_toggle": false,
       "thinking_method": "none",
       "tool_calling": true,
+      "vllm_base_url": "http://10.116.34.176:8101/v1",
+      "served_model_name": "phi_4_mini",
       "vllm_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "phi4_mini_json"],
-      "notes": ""
+      "notes": "Served externally on a separate box (see vllm_base_url, phi's own port 8101 on the 10.116.34.176 host); start_vllm.sh skips this entry."
     },
     {
       "nickname": "qwen3_4b",
@@ -51,8 +55,10 @@
       "thinking_toggle": true,
       "thinking_method": "qwen_chat_template",
       "tool_calling": true,
+      "vllm_base_url": "http://10.116.35.188:8008/v1",
+      "served_model_name": "Qwen3-4B",
       "vllm_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "hermes", "--reasoning-parser", "qwen3"],
-      "notes": ""
+      "notes": "Served externally on a separate box (see vllm_base_url, 10.116.35.188:8008 -- the host previously used for llama_31_8b/lily). Remote advertises served_model_name 'Qwen3-4B'. start_vllm.sh skips this entry."
     },
     {
       "nickname": "gemma_3_4b",
@@ -168,8 +174,10 @@
       "thinking_toggle": false,
       "thinking_method": "none",
       "tool_calling": true,
+      "vllm_base_url": "http://10.116.34.125:8004/v1",
+      "served_model_name": "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
       "vllm_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "mistral"],
-      "notes": ""
+      "notes": "Served externally on a separate box (see vllm_base_url, port 8004 on nemotron_3_nano's host). Remote advertises the full HF id as served_model_name. start_vllm.sh skips this entry."
     },
     {
       "nickname": "nemotron_3_nano_30b_a3b",
@@ -213,8 +221,8 @@
       "thinking_toggle": true,
       "thinking_method": "system_prompt_directive",
       "tool_calling": true,
-      "vllm_extra_args": ["--trust-remote-code", "--enable-auto-tool-choice", "--tool-call-parser", "llama3_json", "--reasoning-parser", "nemotron_v3"],
-      "notes": "Llama-3.3 base; toggle via 'detailed thinking on/off' system prompt directive."
+      "vllm_extra_args": ["--trust-remote-code", "--enable-auto-tool-choice", "--tool-call-parser", "llama3_json"],
+      "notes": "Llama-3.3 base; toggle via 'detailed thinking on/off' system prompt directive. No --reasoning-parser: its <think></think> tags are plain text (not vocab tokens), so nemotron_v3 (and any token-id parser) fails with 'could not locate think start/end tokens'. The think block is stripped client-side in modes._extract_rule."
     },
     {
       "nickname": "llama_4_scout_109b",
@@ -258,8 +266,8 @@
       "thinking_toggle": true,
       "thinking_method": "reasoning_effort",
       "tool_calling": true,
-      "vllm_extra_args": ["--trust-remote-code", "--enable-auto-tool-choice", "--tool-call-parser", "openai", "--reasoning-parser", "gptoss"],
-      "notes": "MoE 117B-total / 5.1B-active. Thinking toggle via reasoning_effort=high (on) / low (off)."
+      "vllm_extra_args": ["--trust-remote-code", "--enable-auto-tool-choice", "--tool-call-parser", "openai", "--reasoning-parser", "openai_gptoss"],
+      "notes": "MoE 117B-total / 5.1B-active. Thinking toggle via reasoning_effort=high (on) / low (off). vLLM reasoning parser is `openai_gptoss` (not `gptoss`) in this build."
     },
     {
       "nickname": "qwen3_235b_a22b",
@@ -287,8 +295,8 @@
       "thinking_toggle": true,
       "thinking_method": "system_prompt_directive",
       "tool_calling": true,
-      "vllm_extra_args": ["--trust-remote-code", "--enable-auto-tool-choice", "--tool-call-parser", "llama3_json", "--reasoning-parser", "nemotron_v3"],
-      "notes": "Llama-3.1 base; toggle via 'detailed thinking on/off' system prompt directive."
+      "vllm_extra_args": ["--trust-remote-code", "--enable-auto-tool-choice", "--tool-call-parser", "llama3_json"],
+      "notes": "Llama-3.1 base; toggle via 'detailed thinking on/off' system prompt directive. No --reasoning-parser: <think></think> tags are plain text (not vocab tokens), so nemotron_v3 fails with 'could not locate think start/end tokens'. The think block is stripped client-side in modes._extract_rule."
     },
     {
       "nickname": "mistral_medium_35",

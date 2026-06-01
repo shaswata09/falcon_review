@@ -132,6 +132,12 @@ def _extract_rule(text: str, family: str) -> str:
     if not text:
         return ""
     s = text.strip()
+    # Strip any <think>...</think> reasoning block that reached the content.
+    # Reasoning models whose think tags are plain text (not vocab tokens) can't
+    # use a server-side reasoning parser (e.g. Llama-Nemotron-Super/Ultra), so
+    # the trace lands inline in `content`; remove it before extracting the rule.
+    # No-op when a reasoning parser already split it out.
+    s = re.sub(r"<think>.*?</think>", "", s, flags=re.DOTALL).strip()
     # Trim Markdown fences if present.
     if s.startswith("```"):
         first_nl = s.find("\n")
@@ -217,7 +223,12 @@ def _chat(client, served_name: str, entry: dict, *, messages: list[dict],
         # Re-raise the most common server-misconfiguration error with a clearer
         # pointer at the fix, instead of a 400 trace through 6 layers of openai-sdk.
         emsg = str(e)
-        if "reasoning" in emsg.lower() and ("not supported" in emsg.lower() or "enable-reasoning" in emsg):
+        el = emsg.lower()
+        # Only the genuine "server has no reasoning parser" case -- NOT the
+        # mistral_common "Kwargs ['reasoning_effort'] are not supported" error,
+        # which is a tokenizer-kwarg issue fixed in the vLLM mistral renderer.
+        if (("reasoning parser" in el or "reasoning_parser" in el or "enable-reasoning" in el)
+                and "reasoning_effort" not in el):
             raise RuntimeError(
                 f"vLLM server for {served_name!r} was started without "
                 f"--enable-reasoning / --reasoning-parser. Restart via "
@@ -225,7 +236,17 @@ def _chat(client, served_name: str, entry: dict, *, messages: list[dict],
                 f"to the runner to skip the thinking toggle)."
             ) from e
         raise
-    msg = completion.choices[0].message
+    choice = completion.choices[0]
+    msg = choice.message
+    # Reasoning models sometimes exhaust the token budget mid-think and return
+    # EMPTY content (finish_reason='length' -- the reasoning parser buffers the
+    # whole trace and never reaches the answer). Retry once with a doubled budget
+    # so the chain loop doesn't get a blank rule that fails syntax every round.
+    if (entry.get("thinking_toggle") and choice.finish_reason == "length"
+            and not (msg.content or "").strip()):
+        kwargs["max_tokens"] = max_tokens * 2
+        choice = client.chat.completions.create(**kwargs).choices[0]
+        msg = choice.message
     # Normalise to a dict so we can append to the messages list and pickle it.
     return {"role": msg.role, "content": msg.content or ""}
 

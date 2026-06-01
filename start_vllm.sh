@@ -28,12 +28,19 @@
 #   - 2 TP=2 + 2 TP=1         (one pair on island A, {2,3}, plus singles)
 #
 # Usage:
-#   ./start_vllm.sh                       # interactive picker
-#   ./start_vllm.sh <nickname>            # start with auto GPU choice
-#   ./start_vllm.sh <nickname> --gpus 0,1 # override CUDA_VISIBLE_DEVICES
+#   ./start_vllm.sh                       # interactive picker, then prompts for
+#                                         #   CUDA device numbers (blank = auto)
+#   ./start_vllm.sh <nickname>            # also prompts for CUDA numbers on a TTY
+#   ./start_vllm.sh <nickname> --gpus 0,1 # set CUDA_VISIBLE_DEVICES (skips prompt)
 #   ./start_vllm.sh <nickname> --tp 4     # override tensor-parallel-size
 #   ./start_vllm.sh --list                # list registered models
 #   ./start_vllm.sh --status              # show GPU usage + running vLLM procs
+#
+# Interactive GPU pick: after choosing a model (and unless --gpus is given), the
+# script shows current GPU usage and asks for the CUDA device numbers to place
+# this model on (e.g. 0,1). Tensor-parallel size follows the count you type, so
+# you can pack two TP=2 models onto island A: mistral on 0,1 and gpt_oss on 4,5,
+# leaving 2,3 for the notebook encoders. Blank input falls back to auto-allocation.
 #
 # Env vars:
 #   VLLM_PYTHON   # path to python with vllm installed (default: agenticcyops env)
@@ -45,8 +52,13 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REGISTRY="$REPO_ROOT/script/run_experiment/llm_registry.json"
 VLLM_PY="${VLLM_PYTHON:-/home/student/.conda/envs/agenticcyops/bin/python}"
 
-# Memory threshold above which a GPU is considered "busy" (model loaded).
-BUSY_THRESHOLD_MB=5000
+# Memory threshold above which a GPU is considered "busy" (a model is loaded).
+# Set above the footprint of the validator bi-encoders that the e2e notebooks
+# load onto GPUs (~2 GB per open kernel, a few per card) so those don't make a
+# 141 GB card read as occupied, but well below a real model shard (tens of GB+),
+# so a loading/loaded vLLM server is still detected. Override per-invocation
+# with --gpus if you need to co-locate explicitly.
+BUSY_THRESHOLD_MB=20000
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -360,11 +372,41 @@ PYEOF
 fi
 
 # ---------------------------------------------------------------------------
+# Interactive GPU pick: if --gpus wasn't passed and we're on a TTY, let the user
+# type the CUDA device numbers for this model now (blank = auto-allocate). When
+# numbers are typed, tensor-parallel size follows the count (unless --tp is set),
+# so e.g. "0,1" runs TP=2 on those two GPUs.
+# ---------------------------------------------------------------------------
+
+GPU_FROM_PROMPT=0
+if [[ -z "$GPU_OVERRIDE" && -t 0 ]]; then
+    echo
+    echo "GPU usage (index: used/total MiB):"
+    nvidia-smi --query-gpu=index,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null \
+        | awk -F',' '{printf "  %s: %d/%d MiB\n", $1, $2, $3}' || true
+    read -r -p "CUDA device numbers for $NICKNAME (e.g. 0,1 ; blank = auto): " _gpu_in
+    # Normalise: spaces -> commas, squeeze repeats, trim leading/trailing commas.
+    _gpu_in="${_gpu_in//[[:space:]]/,}"
+    _gpu_in="$(sed 's/,\+/,/g; s/^,//; s/,$//' <<< "$_gpu_in")"
+    if [[ -n "$_gpu_in" ]]; then
+        if [[ "$_gpu_in" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
+            GPU_OVERRIDE="$_gpu_in"
+            GPU_FROM_PROMPT=1
+        else
+            echo "  '$_gpu_in' is not a valid GPU list -- falling back to auto-allocation." >&2
+        fi
+    fi
+fi
+
+# ---------------------------------------------------------------------------
 # Choose TP and GPU set
 # ---------------------------------------------------------------------------
 
 if [[ -n "$TP_OVERRIDE" ]]; then
     TP="$TP_OVERRIDE"
+elif [[ "$GPU_FROM_PROMPT" == "1" ]]; then
+    # User typed the GPUs -> tensor-parallel size follows how many they listed.
+    TP="$(awk -F',' '{print NF}' <<< "$GPU_OVERRIDE")"
 else
     TP="$(python3 -c "p = float('$PCOUNT'); print(1 if p <= 32 else (2 if p <= 120 else 4))")"
 fi
