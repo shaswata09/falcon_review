@@ -1,7 +1,7 @@
 {
   "_schema_version": 1,
   "_description": "FALCON LLM roster for end-to-end + LLM_cti-rule + LLM_Rule_GtRule experiments. Each entry describes how to discover the vLLM-served instance and how to toggle thinking / route tool calls.",
-  "_port_range": "8100-8119 reserved one-per-model for parallel notebook execution",
+  "_port_range": "8100-8122 reserved one-per-model for parallel notebook execution",
   "_thinking_toggle_methods": {
     "none": "Model has no thinking toggle; ignored.",
     "qwen_chat_template": "Add extra_body={'chat_template_kwargs': {'enable_thinking': true|false}} to the OpenAI chat completion request. Qwen3 lineage convention.",
@@ -311,6 +311,48 @@
       "tool_calling": true,
       "vllm_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "mistral"],
       "notes": "HF availability unconfirmed at registry-authoring time; if weights aren't downloadable the vLLM start step will fail and this entry should be replaced."
+    },
+    {
+      "nickname": "granite_41_3b",
+      "hf_id": "ibm-granite/granite-4.1-3b",
+      "vendor": "IBM",
+      "bucket": "<8B",
+      "param_count_b": 3.0,
+      "default_port": 8120,
+      "cybersec_ft": false,
+      "thinking_toggle": false,
+      "thinking_method": "none",
+      "tool_calling": true,
+      "vllm_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "granite4"],
+      "notes": "IBM Granite 4.1, dense GraniteForCausalLM. Tool calling via <tool_call> JSON (granite4 parser; hermes also works). No thinking toggle in the chat template (thinking_toggle=false)."
+    },
+    {
+      "nickname": "granite_41_8b",
+      "hf_id": "ibm-granite/granite-4.1-8b",
+      "vendor": "IBM",
+      "bucket": "8-30B",
+      "param_count_b": 8.0,
+      "default_port": 8121,
+      "cybersec_ft": false,
+      "thinking_toggle": false,
+      "thinking_method": "none",
+      "tool_calling": true,
+      "vllm_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "granite4"],
+      "notes": "IBM Granite 4.1, dense GraniteForCausalLM. Tool calling via <tool_call> JSON (granite4 parser; hermes also works). No thinking toggle in the chat template (thinking_toggle=false)."
+    },
+    {
+      "nickname": "granite_41_30b",
+      "hf_id": "ibm-granite/granite-4.1-30b",
+      "vendor": "IBM",
+      "bucket": "8-30B",
+      "param_count_b": 30.0,
+      "default_port": 8122,
+      "cybersec_ft": false,
+      "thinking_toggle": false,
+      "thinking_method": "none",
+      "tool_calling": true,
+      "vllm_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "granite4"],
+      "notes": "IBM Granite 4.1, dense GraniteForCausalLM (~30B, TP=1 fits one H200). Tool calling via <tool_call> JSON (granite4 parser; hermes also works). No thinking toggle in the chat template (thinking_toggle=false)."
     }
   ]
 }

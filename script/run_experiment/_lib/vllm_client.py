@@ -19,7 +19,7 @@ from openai import OpenAI
 from . import registry
 
 
-_VLLM_PORT_RANGE = range(8100, 8120)
+_VLLM_PORT_RANGE = range(8100, 8123)
 
 
 # ---------------------------------------------------------------------------
