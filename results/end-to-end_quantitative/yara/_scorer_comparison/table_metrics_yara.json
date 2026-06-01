@@ -1,0 +1,32 @@
+{
+  "CTI-Rule (ours)": {
+    "recall@10": 30.77,
+    "MAP": 20.16,
+    "sem_recall": 0.9509,
+    "threshold": 0.942
+  },
+  "BERT-F1": {
+    "recall@10": null,
+    "MAP": null,
+    "sem_recall": null,
+    "threshold": null
+  },
+  "RAGAS": {
+    "recall@10": 28.43,
+    "MAP": 17.95,
+    "sem_recall": 0.9094,
+    "threshold": 0.6256
+  },
+  "BM25": {
+    "recall@10": 34.39,
+    "MAP": 22.12,
+    "sem_recall": null,
+    "threshold": null
+  },
+  "TF-IDF + Cosine": {
+    "recall@10": 42.96,
+    "MAP": 27.8,
+    "sem_recall": null,
+    "threshold": null
+  }
+}

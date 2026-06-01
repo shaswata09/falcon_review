@@ -1,0 +1,26 @@
+{
+  "CTI-Rule (ours)": {
+    "recall@10": 35.59,
+    "MAP": 28.38,
+    "sem_recall": 0.4314,
+    "threshold": 0.67
+  },
+  "BM25": {
+    "recall@10": 33.23,
+    "MAP": 25.4,
+    "sem_recall": 0.3554,
+    "threshold": 0.28
+  },
+  "TF-IDF + Cosine": {
+    "recall@10": 37.12,
+    "MAP": 27.88,
+    "sem_recall": 0.3865,
+    "threshold": 0.475
+  },
+  "RAGAS": {
+    "recall@10": 30.34,
+    "MAP": 22.55,
+    "sem_recall": 0.2968,
+    "threshold": 0.83
+  }
+}
