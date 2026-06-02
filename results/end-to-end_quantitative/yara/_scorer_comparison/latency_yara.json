@@ -1,0 +1,27 @@
+{
+  "CTI-Rule (ours)": {
+    "load_s": 1.256,
+    "ms_per_pair": 6.8861,
+    "pairs_per_sec": 145.2
+  },
+  "BERT-F1": {
+    "load_s": 0.0,
+    "ms_per_pair": 12.035,
+    "pairs_per_sec": 83.1
+  },
+  "RAGAS": {
+    "load_s": 0.0,
+    "ms_per_pair": 32.774,
+    "pairs_per_sec": 30.5
+  },
+  "TF-IDF + Cosine": {
+    "load_s": 0.03,
+    "ms_per_pair": 0.051,
+    "pairs_per_sec": 19617.2
+  },
+  "BM25": {
+    "load_s": 0.007,
+    "ms_per_pair": 0.4738,
+    "pairs_per_sec": 2110.7
+  }
+}

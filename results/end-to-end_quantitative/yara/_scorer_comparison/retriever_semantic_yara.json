@@ -1,26 +1,32 @@
 {
   "CTI-Rule (ours)": {
-    "recall@10": 30.77,
-    "MAP": 20.16,
-    "sem_recall": 0.259,
-    "threshold": 0.68
+    "recall@10": 100.0,
+    "MAP": 100.0,
+    "sem_recall": 1.0,
+    "threshold": 0.935
   },
   "RAGAS": {
-    "recall@10": 28.43,
-    "MAP": 17.95,
-    "sem_recall": 0.2197,
-    "threshold": 0.82
+    "recall@10": 99.02,
+    "MAP": 89.85,
+    "sem_recall": 0.845,
+    "threshold": 0.8
   },
   "BM25": {
-    "recall@10": 34.39,
-    "MAP": 22.12,
-    "sem_recall": 0.2645,
-    "threshold": 0.405
+    "recall@10": 92.03,
+    "MAP": 88.79,
+    "sem_recall": 0.8668,
+    "threshold": 0.135
   },
   "TF-IDF + Cosine": {
-    "recall@10": 42.96,
-    "MAP": 27.8,
-    "sem_recall": 0.3005,
-    "threshold": 0.78
+    "recall@10": 98.03,
+    "MAP": 97.47,
+    "sem_recall": 0.9705,
+    "threshold": 0.725
+  },
+  "BERT-F1": {
+    "recall@10": 93.01,
+    "MAP": 90.38,
+    "sem_recall": 0.8876,
+    "threshold": 0.765
   }
 }
